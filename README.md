@@ -2,7 +2,7 @@
 
 Automated weekly repackager for [`SSIT2051/horizon-new-crack-`](https://github.com/SSIT2051/horizon-new-crack-) Linux `x86_64` releases into:
 
-- **Debian package (`.deb`)** — attached to GitHub Releases and pushed to Gemfury APT (`dhp5621`)
+- **Debian package (`.deb`)** — attached to GitHub Releases and pushed to Gemfury APT
 - **AppImage (`.AppImage`)** — attached to GitHub Releases
 
 ## How to install using APT?
