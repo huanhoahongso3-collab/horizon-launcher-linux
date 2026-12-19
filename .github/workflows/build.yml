@@ -1,0 +1,205 @@
+name: Repackage Horizon Launcher (Linux x86_64)
+
+on:
+  schedule:
+    # Every Monday at 03:00 UTC
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upstream release tag to package (leave empty for latest)'
+        required: false
+        type: string
+      force_rebuild:
+        description: 'Rebuild and overwrite release even if this version already exists'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_REPO: SSIT2051/horizon-new-crack-
+  FURY_REPO: dhp5621
+
+jobs:
+  package:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl dpkg-dev jq patchelf libxkbcommon0 libxkbcommon-x11-0 libxcb1 ca-certificates
+
+      - name: Resolve upstream release
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          FORCE_REBUILD: ${{ inputs.force_rebuild }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$INPUT_TAG" ]]; then
+            RELEASE_JSON="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
+              "https://api.github.com/repos/${UPSTREAM_REPO}/releases/tags/${INPUT_TAG}")"
+          else
+            RELEASE_JSON="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
+              "https://api.github.com/repos/${UPSTREAM_REPO}/releases/latest")"
+          fi
+
+          UPSTREAM_TAG="$(echo "$RELEASE_JSON" | jq -r '.tag_name')"
+          VERSION="${UPSTREAM_TAG#launcher@}"
+          VERSION="${VERSION#v}"
+          RELEASE_TAG="v${VERSION}"
+          ASSET_URL="$(echo "$RELEASE_JSON" | jq -r '.assets[] | select(.name == "horizon-launcher-linux-x86_64.tar.gz") | .browser_download_url')"
+          SUMS_URL="$(echo "$RELEASE_JSON" | jq -r '.assets[] | select(.name == "SHA256SUMS") | .browser_download_url')"
+
+          if [[ -z "$ASSET_URL" || "$ASSET_URL" == "null" ]]; then
+            echo "error: horizon-launcher-linux-x86_64.tar.gz not found in ${UPSTREAM_TAG}" >&2
+            exit 1
+          fi
+
+          echo "upstream_tag=${UPSTREAM_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "asset_url=${ASSET_URL}" >> "$GITHUB_OUTPUT"
+          echo "sums_url=${SUMS_URL}" >> "$GITHUB_OUTPUT"
+
+          EXISTS="false"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            EXISTS="true"
+          fi
+
+          if [[ "$EXISTS" == "true" && "$FORCE_REBUILD" != "true" ]]; then
+            echo "Release ${RELEASE_TAG} already exists; skipping."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Will build ${RELEASE_TAG} from upstream ${UPSTREAM_TAG}"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download upstream binary and verify checksum
+        if: steps.upstream.outputs.should_build == 'true'
+        env:
+          ASSET_URL: ${{ steps.upstream.outputs.asset_url }}
+          SUMS_URL: ${{ steps.upstream.outputs.sums_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p work/src dist
+          curl -fSL "$ASSET_URL" -o work/horizon-launcher-linux-x86_64.tar.gz
+
+          if [[ -n "$SUMS_URL" && "$SUMS_URL" != "null" ]]; then
+            curl -fSL "$SUMS_URL" -o work/SHA256SUMS
+            EXPECTED="$(awk '$2 == "horizon-launcher-linux-x86_64.tar.gz" || $2 == "*horizon-launcher-linux-x86_64.tar.gz" { print $1; exit }' work/SHA256SUMS)"
+            if [[ -n "$EXPECTED" ]]; then
+              ACTUAL="$(sha256sum work/horizon-launcher-linux-x86_64.tar.gz | awk '{print $1}')"
+              if [[ "$EXPECTED" != "$ACTUAL" ]]; then
+                echo "error: SHA256 mismatch (expected ${EXPECTED}, got ${ACTUAL})" >&2
+                exit 1
+              fi
+              echo "SHA256 verified: ${ACTUAL}"
+            fi
+          fi
+
+          tar -xzf work/horizon-launcher-linux-x86_64.tar.gz -C work/src
+          chmod +x work/src/horizon-launcher
+          work/src/horizon-launcher --version
+
+      - name: Fetch upstream desktop entry and icons
+        if: steps.upstream.outputs.should_build == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p work/assets/hicolor
+          curl -fsSL "https://raw.githubusercontent.com/${UPSTREAM_REPO}/elyby-auth/packaging/linux/horizon-launcher.desktop" \
+            -o work/assets/horizon-launcher.desktop
+
+          # Download packaging/icons/hicolor tarball slice from upstream repo
+          curl -fsSL "https://codeload.github.com/${UPSTREAM_REPO}/tar.gz/refs/heads/elyby-auth" \
+            | tar -xz -C work/assets --strip-components=3 --wildcards '*/packaging/icons/hicolor/*' || true
+
+      - name: Build .deb package
+        if: steps.upstream.outputs.should_build == 'true'
+        run: |
+          set -euo pipefail
+          chmod +x scripts/build-deb.sh
+          ./scripts/build-deb.sh \
+            work/src/horizon-launcher \
+            "${{ steps.upstream.outputs.version }}" \
+            work/assets \
+            dist
+
+      - name: Build .AppImage package
+        if: steps.upstream.outputs.should_build == 'true'
+        run: |
+          set -euo pipefail
+          chmod +x scripts/build-appimage.sh
+          ./scripts/build-appimage.sh \
+            work/src/horizon-launcher \
+            "${{ steps.upstream.outputs.version }}" \
+            work/assets \
+            dist
+
+      - name: Generate SHA256SUMS
+        if: steps.upstream.outputs.should_build == 'true'
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum ./*.deb ./*.AppImage > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create or update GitHub Release
+        if: steps.upstream.outputs.should_build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.upstream.outputs.release_tag }}
+          UPSTREAM_TAG: ${{ steps.upstream.outputs.upstream_tag }}
+          VERSION: ${{ steps.upstream.outputs.version }}
+        run: |
+          set -euo pipefail
+          cat > /tmp/release_notes.md <<EOF
+          Automated repackage of [\`${UPSTREAM_REPO}\` \`${UPSTREAM_TAG}\`](https://github.com/${UPSTREAM_REPO}/releases/tag/${UPSTREAM_TAG}) for Linux x86_64.
+
+          - \`horizon-launcher_${VERSION}_amd64.deb\` — Debian/Ubuntu package (also published to Gemfury APT repo \`${FURY_REPO}\`)
+          - \`horizon-launcher-linux-x86_64.AppImage\` — Portable AppImage
+          EOF
+          sed -i 's/^          //' /tmp/release_notes.md
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* --clobber
+            gh release edit "$RELEASE_TAG" --title "Horizon Launcher ${VERSION}" --notes-file /tmp/release_notes.md
+          else
+            gh release create "$RELEASE_TAG" dist/* \
+              --title "Horizon Launcher ${VERSION}" \
+              --notes-file /tmp/release_notes.md
+          fi
+
+      - name: Upload .deb to Gemfury APT repository
+        if: steps.upstream.outputs.should_build == 'true'
+        env:
+          FURY_PUSH_TOKEN: ${{ secrets.FURY_PUSH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$FURY_PUSH_TOKEN" ]]; then
+            echo "error: FURY_PUSH_TOKEN secret is not set" >&2
+            exit 1
+          fi
+          DEB_FILE="dist/horizon-launcher_${{ steps.upstream.outputs.version }}_amd64.deb"
+          HTTP_CODE="$(curl -sS -o /tmp/fury_resp.txt -w "%{http_code}" \
+            -F "package=@${DEB_FILE}" \
+            "https://${FURY_PUSH_TOKEN}@push.fury.io/${FURY_REPO}/")"
+          echo "Gemfury HTTP status: ${HTTP_CODE}"
+          cat /tmp/fury_resp.txt || true
+          echo ""
+          if [[ "$HTTP_CODE" -ge 200 && "$HTTP_CODE" -lt 300 ]]; then
+            echo "Uploaded ${DEB_FILE} to Gemfury (${FURY_REPO})."
+          elif [[ "$HTTP_CODE" -eq 409 ]]; then
+            echo "Package version already exists in Gemfury (${FURY_REPO}); continuing."
+          else
+            echo "error: Gemfury upload failed with HTTP ${HTTP_CODE}" >&2
+            exit 1
+          fi
