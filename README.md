@@ -43,4 +43,4 @@ chmod +x horizon-launcher-linux-x86_64.AppImage
 The GitHub Actions workflow runs every **Monday at 03:00 UTC** and can also be triggered manually via **Actions → Repackage Horizon Launcher (Linux x86_64) → Run workflow**.
 
 Required repository secret:
-- `FURY_PUSH_TOKEN` — Gemfury push token for `push.fury.io/dhp5621/`
+- `FURY_PUSH_TOKEN` — Gemfury push token
