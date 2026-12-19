@@ -5,12 +5,24 @@ Automated weekly repackager for [`SSIT2051/horizon-new-crack-`](https://github.c
 - **Debian package (`.deb`)** — attached to GitHub Releases and pushed to Gemfury APT (`dhp5621`)
 - **AppImage (`.AppImage`)** — attached to GitHub Releases
 
-## Install via APT (Gemfury)
+## How to install using APT?
+
+Add huanhoahongso3-collab's GPG Key:
 
 ```bash
-echo "deb [trusted=yes] https://apt.fury.io/dhp5621/ /" | sudo tee /etc/apt/sources.list.d/fury-dhp5621.list
-sudo apt update
-sudo apt install horizon-launcher
+wget -O- https://apt.dhp2010.is-a.dev/apt/gpg.key | gpg --dearmor | sudo tee /usr/share/keyrings/huanhoahongso3.gpg > /dev/null
+```
+
+Add the repo to APT at `/etc/apt/sources.list.d/fury.list`:
+
+```bash
+echo "deb [signed-by=/usr/share/keyrings/huanhoahongso3.gpg] https://apt.dhp2010.is-a.dev/apt/ * *" | sudo tee /etc/apt/sources.list.d/fury.list > /dev/null
+```
+
+Install Horizon Launcher via APT:
+
+```bash
+sudo apt update && sudo apt install horizon-launcher
 ```
 
 ## Install via GitHub Releases
