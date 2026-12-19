@@ -51,7 +51,8 @@ EOF
 
 mkdir -p "$OUT_DIR"
 rm -f "$DEB_FILE"
-dpkg-deb --build --root-owner-group "$ROOT" "$DEB_FILE"
+# Use xz instead of Ubuntu 22.04's default zstd so Gemfury and older Debian tools can index it.
+dpkg-deb -Zxz --build --root-owner-group "$ROOT" "$DEB_FILE"
 
 echo "Built ${DEB_FILE}"
 dpkg-deb --info "$DEB_FILE"
